@@ -1,0 +1,1 @@
+{"dependencies":{"@vercel/kv":"^3.0.0"},"description":"Muse 空间提示词分享站 v2：提交后实时共享（Vercel Serverless + Vercel KV）","engines":{"node":">=18"},"name":"space-prompts-v2","private":true,"scripts":{"dev":"node scripts/dev-server.js","test":"node --test test/api.test.js"},"version":"2.0.0"}

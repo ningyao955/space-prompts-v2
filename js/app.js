@@ -1,0 +1,630 @@
+// 视图层 v2：hash 路由、列表渲染、搜索与分类筛选。
+// 数据来自服务端（window.Store 先 load() 再渲染）；导入导出已移除，共享走服务端。
+// 通过 window.Store 读写数据，不使用 ES Module。
+(function () {
+  'use strict';
+
+  var appEl = document.getElementById('app');
+  var toastEl = document.getElementById('toast');
+  var lastListHash = '#/';
+  var listState = { q: '', category: '全部' };
+  var searchTimer = null;
+  var toastTimer = null;
+  var isComposing = false;
+
+  // 列表页中需要复用的节点，只重渲染结果区时使用。
+  var searchInput = null;
+  var resultArea = null;
+  var resultCount = null;
+  var categoryBar = null;
+
+  function pad2(num) {
+    return num < 10 ? '0' + num : String(num);
+  }
+
+  // 所有插入 innerHTML 的动态文本都必须经过这里。
+  function escapeHtml(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatDate(timestamp) {
+    var date = new Date(timestamp);
+    if (isNaN(date.getTime())) return '';
+    return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+  }
+
+  function formatDateTime(timestamp) {
+    var date = new Date(timestamp);
+    if (isNaN(date.getTime())) return '';
+    return formatDate(timestamp) + ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+  }
+
+  // 顶部短暂提示，2 秒后自动隐藏；toast 节点在 #app 之外，重渲染不会打断它。
+  function showToast(message) {
+    if (!toastEl) return;
+    clearTimeout(toastTimer);
+    toastEl.textContent = String(message === undefined || message === null ? '' : message);
+    toastEl.hidden = false;
+    toastTimer = setTimeout(function () {
+      toastEl.hidden = true;
+    }, 2000);
+  }
+
+  function isAnonymous(author) {
+    return !author || String(author).trim() === '';
+  }
+
+  // 摘要按可见字符截取前 100 字，换行与连续空白折叠成一个空格。
+  function makeExcerpt(content) {
+    var text = String(content === undefined || content === null ? '' : content)
+      .replace(/\r\n/g, '\n')
+      .replace(/\s+/g, ' ')
+      .trim();
+    var chars = Array.from(text);
+    if (chars.length > 100) {
+      return chars.slice(0, 100).join('') + '…';
+    }
+    return text;
+  }
+
+  // 解析 hash：'' / '#' / '#/' / '#/?...' 为列表，'#/p/<id>' 为详情，'#/new' 为提交页。
+  function parseHash() {
+    var hash = window.location.hash || '';
+    var body = hash.charAt(0) === '#' ? hash.slice(1) : hash;
+
+    if (!body || body === '/') {
+      return { view: 'list', id: null, params: new URLSearchParams() };
+    }
+
+    if (body === '/new') {
+      return { view: 'new', id: null, params: new URLSearchParams() };
+    }
+
+    if (body.indexOf('/p/') === 0) {
+      var rest = body.slice(3);
+      var qIndex = rest.indexOf('?');
+      if (qIndex !== -1) rest = rest.slice(0, qIndex);
+      var id = rest;
+      try {
+        id = decodeURIComponent(rest);
+      } catch (err) {
+        // 非法百分号编码时保留原串，详情页会按「不存在」处理，不能白屏。
+        id = rest;
+      }
+      var detailQuery = body.indexOf('?');
+      return {
+        view: 'detail',
+        id: id,
+        params: new URLSearchParams(detailQuery === -1 ? '' : body.slice(detailQuery + 1)),
+      };
+    }
+
+    if (body.indexOf('/?') === 0) {
+      var index = body.indexOf('?');
+      return {
+        view: 'list',
+        id: null,
+        params: new URLSearchParams(index === -1 ? '' : body.slice(index + 1)),
+      };
+    }
+
+    // 未知 hash 一律回落到列表页。
+    return { view: 'list', id: null, params: new URLSearchParams() };
+  }
+
+  function normalizeCategory(value) {
+    if (!value || value === '全部') return '全部';
+    return Store.CATEGORIES.indexOf(value) === -1 ? '全部' : value;
+  }
+
+  // 列表状态写回 hash；没有搜索词和分类时用最短的 '#/'。
+  function buildListHash(q, category) {
+    var params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (category && category !== '全部') params.set('c', category);
+    var queryString = params.toString();
+    return queryString ? '#/?' + queryString : '#/';
+  }
+
+  function categoryButtonHtml(category) {
+    var active = category === listState.category;
+    return '<button type="button" class="category-chip' + (active ? ' is-active' : '') +
+      '" data-category="' + escapeHtml(category) + '" aria-pressed="' +
+      (active ? 'true' : 'false') + '">' + escapeHtml(category) + '</button>';
+  }
+
+  // 封面图：只有带 image 字段的条目才渲染。图片加载失败时 onerror 隐藏 <img>，
+  // 露出底下的渐变占位（.card-image--fallback / .detail-image--fallback），不留 broken 图。
+  function coverHtml(prompt, imgClass) {
+    if (!prompt || !prompt.image) return '';
+    return '<div class="cover cover-' + imgClass + '">' +
+      '<div class="' + imgClass + '--fallback"></div>' +
+      '<img class="' + imgClass + '" src="' + escapeHtml(prompt.image) + '" alt="' +
+      escapeHtml(prompt.title) + '" loading="lazy" onerror="this.style.display=\'none\'">' +
+    '</div>';
+  }
+
+  function cardHtml(prompt) {
+    var href = '#/p/' + encodeURIComponent(String(prompt.id));
+    var isMine = !!prompt.mine;
+    var author = isAnonymous(prompt.author) ? '匿名' : String(prompt.author).trim();
+    return '<a class="prompt-card' + (isMine ? ' is-local' : '') + '" href="' +
+      escapeHtml(href) + '">' +
+      coverHtml(prompt, 'card-image') +
+      '<div class="card-top">' +
+        '<span class="category-tag">' + escapeHtml(prompt.category) + '</span>' +
+        (isMine ? '<span class="badge-my">我的</span>' : '') +
+      '</div>' +
+      '<h2 class="card-title">' + escapeHtml(prompt.title) + '</h2>' +
+      '<p class="card-excerpt">' + escapeHtml(makeExcerpt(prompt.content)) + '</p>' +
+      '<div class="card-meta">' +
+        '<span class="card-author">' + escapeHtml(author) + '</span>' +
+        '<time class="card-date" datetime="' + escapeHtml(formatDate(prompt.createdAt)) + '">' +
+          escapeHtml(formatDate(prompt.createdAt)) + '</time>' +
+      '</div>' +
+    '</a>';
+  }
+
+  function emptyStateHtml() {
+    return '<div class="empty-state">' +
+      '<p>没有找到匹配的提示词</p>' +
+      '<button type="button" class="btn" id="clear-filters">清空筛选</button>' +
+    '</div>';
+  }
+
+  function updateCategoryButtons() {
+    if (!categoryBar) return;
+    var buttons = categoryBar.querySelectorAll('button[data-category]');
+    for (var i = 0; i < buttons.length; i++) {
+      var active = buttons[i].getAttribute('data-category') === listState.category;
+      buttons[i].classList.toggle('is-active', active);
+      buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  // 只更新结果数与卡片区，不重建搜索框，避免输入时丢焦点。
+  function renderResults() {
+    if (!resultArea || !resultCount || !resultArea.isConnected) return;
+    var results = Store.query({ q: listState.q, category: listState.category });
+    resultCount.textContent = '共 ' + results.length + ' 条';
+    resultArea.innerHTML = results.length
+      ? results.map(cardHtml).join('')
+      : emptyStateHtml();
+    updateCategoryButtons();
+  }
+
+  // 搜索/分类变化：写回 hash（replaceState 不触发 hashchange），再局部刷新结果。
+  function applyListState(q, category) {
+    // 用户可能在防抖等待期间已经点进详情或提交页，这时丢弃迟到的搜索更新，
+    // 否则会把地址栏改回列表 hash，而画面仍停留在详情页。
+    if (!resultArea || !resultArea.isConnected) return;
+    listState.q = q;
+    listState.category = normalizeCategory(category);
+    var newHash = buildListHash(listState.q, listState.category);
+    try {
+      if (window.location.hash !== newHash) {
+        history.replaceState(null, '', newHash);
+      }
+    } catch (err) {
+      console.warn('更新地址栏失败，筛选仍会生效。', err);
+    }
+    lastListHash = newHash;
+    renderResults();
+  }
+
+  function scheduleSearch(q) {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      applyListState(q, listState.category);
+    }, 200);
+  }
+
+  function renderList(params) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    isComposing = false;
+
+    var q = params.get('q') || '';
+    var category = normalizeCategory(params.get('c') || '');
+    listState = { q: q, category: category };
+
+    var results = Store.query({ q: q, category: category });
+    var categories = ['全部'].concat(Store.CATEGORIES.slice());
+
+    appEl.innerHTML =
+      '<section class="view view-list">' +
+        '<div class="list-intro">' +
+          '<h1 class="page-title">发现提示词</h1>' +
+          '<p class="page-subtitle">挑一条，带进你的下一次想象。</p>' +
+        '</div>' +
+        '<div class="search-row">' +
+          '<input id="search-input" class="search-input" type="search" ' +
+            'placeholder="搜索标题或正文，空格分隔多个关键词" aria-label="搜索提示词" ' +
+            'autocomplete="off" value="' + escapeHtml(q) + '">' +
+        '</div>' +
+        '<div class="category-bar" id="category-bar" role="group" aria-label="按分类筛选">' +
+          categories.map(categoryButtonHtml).join('') +
+        '</div>' +
+        '<div class="result-meta"><span id="result-count">共 ' + results.length + ' 条</span></div>' +
+        '<div id="result-area" class="card-grid">' +
+          (results.length ? results.map(cardHtml).join('') : emptyStateHtml()) +
+        '</div>' +
+      '</section>';
+
+    searchInput = document.getElementById('search-input');
+    resultArea = document.getElementById('result-area');
+    resultCount = document.getElementById('result-count');
+    categoryBar = document.getElementById('category-bar');
+
+    searchInput.addEventListener('input', function (event) {
+      if (isComposing || event.isComposing) return;
+      scheduleSearch(event.target.value);
+    });
+
+    searchInput.addEventListener('compositionstart', function () {
+      isComposing = true;
+      clearTimeout(searchTimer);
+    });
+
+    searchInput.addEventListener('compositionend', function () {
+      isComposing = false;
+      scheduleSearch(searchInput.value);
+    });
+
+    categoryBar.addEventListener('click', function (event) {
+      var button = event.target.closest('button[data-category]');
+      if (!button) return;
+      clearTimeout(searchTimer);
+      applyListState(searchInput.value, button.getAttribute('data-category'));
+    });
+
+    resultArea.addEventListener('click', function (event) {
+      if (!event.target || event.target.id !== 'clear-filters') return;
+      clearTimeout(searchTimer);
+      searchInput.value = '';
+      applyListState('', '全部');
+      searchInput.focus();
+    });
+  }
+
+  // 先尝试现代剪贴板 API，失败时退回隐藏 textarea + execCommand（file:// 下兼容）。
+  function legacyCopy(text) {
+    var textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    var succeeded = false;
+    try {
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      succeeded = document.execCommand('copy');
+    } catch (err) {
+      console.warn('execCommand 复制失败。', err);
+    }
+    document.body.removeChild(textarea);
+    return succeeded;
+  }
+
+  function copyPromptText(text, button) {
+    var restoreTimer = null;
+
+    function markResult(succeeded) {
+      if (!succeeded) {
+        showToast('复制失败，请手动选择正文复制');
+        return;
+      }
+      if (!button) {
+        showToast('已复制');
+        return;
+      }
+      if (!button.dataset.originalText) {
+        button.dataset.originalText = button.textContent;
+      }
+      button.textContent = '已复制 ✓';
+      button.classList.add('is-copied');
+      clearTimeout(restoreTimer);
+      restoreTimer = setTimeout(function () {
+        button.textContent = button.dataset.originalText || '复制提示词';
+        button.classList.remove('is-copied');
+      }, 2000);
+      button.focus();
+    }
+
+    function tryLegacy() {
+      markResult(legacyCopy(text));
+    }
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        navigator.clipboard.writeText(text).then(function () {
+          markResult(true);
+        }, tryLegacy);
+      } catch (err) {
+        tryLegacy();
+      }
+    } else {
+      tryLegacy();
+    }
+  }
+
+  // 相同 hash 不会触发 hashchange，需要主动重渲染。
+  function goToHash(hash) {
+    var target = hash || '#/';
+    if (window.location.hash === target) {
+      render();
+    } else {
+      window.location.hash = target;
+    }
+  }
+
+  function setFieldError(name, message) {
+    var errorEl = document.getElementById(name + '-error');
+    var inputEl = document.getElementById(name + '-input');
+    if (errorEl) {
+      errorEl.textContent = message || '';
+      errorEl.hidden = !message;
+    }
+    if (inputEl) {
+      inputEl.classList.toggle('has-error', !!message);
+      if (message) {
+        inputEl.setAttribute('aria-invalid', 'true');
+      } else {
+        inputEl.removeAttribute('aria-invalid');
+      }
+    }
+  }
+
+  function clearAllFieldErrors() {
+    ['title', 'category', 'content', 'author'].forEach(function (name) {
+      setFieldError(name, '');
+    });
+  }
+
+  function renderDetail(id) {
+    var prompt = Store.getById(id);
+    var backHash = lastListHash || '#/';
+    var back = escapeHtml(backHash);
+
+    if (!prompt) {
+      appEl.innerHTML =
+        '<section class="view view-detail">' +
+          '<a class="back-link" href="' + back + '">← 返回列表</a>' +
+          '<div class="empty-state detail-empty">' +
+            '<h1 class="page-title">这条提示词不存在</h1>' +
+            '<p class="page-subtitle">它可能已经被删除，或者链接有误。</p>' +
+            '<p><a class="btn" href="' + back + '">返回列表</a></p>' +
+          '</div>' +
+        '</section>';
+      return;
+    }
+
+    var isMine = !!prompt.mine;
+    var author = isAnonymous(prompt.author) ? '匿名' : String(prompt.author).trim();
+    var fullDate = formatDateTime(prompt.createdAt);
+
+    appEl.innerHTML =
+      '<section class="view view-detail">' +
+        '<a class="back-link" href="' + back + '">← 返回列表</a>' +
+        '<article class="detail-card">' +
+          coverHtml(prompt, 'detail-image') +
+          '<div class="detail-tags">' +
+            '<span class="category-tag">' + escapeHtml(prompt.category) + '</span>' +
+            (isMine ? '<span class="badge-my">我的</span>' : '') +
+          '</div>' +
+          '<h1 class="detail-title">' + escapeHtml(prompt.title) + '</h1>' +
+          '<p class="detail-meta">' +
+            '<span>作者：' + escapeHtml(author) + '</span>' +
+            '<time datetime="' + escapeHtml(fullDate) + '">' + escapeHtml(fullDate) + '</time>' +
+          '</p>' +
+          '<div class="detail-actions">' +
+            '<button type="button" class="btn btn-primary" id="copy-btn">复制提示词</button>' +
+            (isMine
+              ? '<button type="button" class="btn btn-danger" id="delete-btn">删除</button>'
+              : '') +
+          '</div>' +
+          '<div class="detail-content">' + escapeHtml(prompt.content) + '</div>' +
+        '</article>' +
+      '</section>';
+
+    var copyButton = document.getElementById('copy-btn');
+    copyButton.addEventListener('click', function () {
+      copyPromptText(prompt.content, copyButton);
+    });
+
+    if (isMine) {
+      document.getElementById('delete-btn').addEventListener('click', function () {
+        if (!window.confirm('确定删除这条提示词吗？删除后无法恢复。')) return;
+        Store.remove(prompt.id).then(function (ok) {
+          if (!ok) {
+            showToast('删除失败，条目可能已不存在');
+            return;
+          }
+          showToast('已删除');
+          goToHash(lastListHash || '#/');
+        }).catch(function () {
+          showToast('删除失败，请检查网络后重试');
+        });
+      });
+    }
+  }
+
+  function renderNew() {
+    var back = escapeHtml(lastListHash || '#/');
+    var lastAuthor = Store.getLastAuthor();
+    var options = Store.CATEGORIES.map(function (category) {
+      return '<option value="' + escapeHtml(category) + '">' +
+        escapeHtml(category) + '</option>';
+    }).join('');
+
+    appEl.innerHTML =
+      '<section class="view view-new">' +
+        '<a class="back-link" href="' + back + '">← 返回列表</a>' +
+        '<div class="list-intro">' +
+          '<h1 class="page-title">提交提示词</h1>' +
+          '<p class="page-subtitle">提交后会立刻出现在网站上，所有人都能看到。</p>' +
+        '</div>' +
+        '<form class="prompt-form" id="new-form" novalidate>' +
+          '<div class="form-field">' +
+            '<label for="title-input">标题 <span class="required">*</span></label>' +
+            '<input id="title-input" name="title" class="text-input" type="text" ' +
+              'autocomplete="off" placeholder="给这条提示词起个名字">' +
+            '<p class="field-error" id="title-error" hidden></p>' +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="category-input">分类 <span class="required">*</span></label>' +
+            '<select id="category-input" name="category" class="select-input">' +
+              '<option value="">请选择分类</option>' + options +
+            '</select>' +
+            '<p class="field-error" id="category-error" hidden></p>' +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="content-input">提示词正文 <span class="required">*</span></label>' +
+            '<textarea id="content-input" name="content" class="textarea-input" rows="10" ' +
+              'placeholder="把完整的提示词写在这里，换行会保留"></textarea>' +
+            '<p class="char-counter" id="content-counter">已输入 0 / 5000</p>' +
+            '<p class="field-error" id="content-error" hidden></p>' +
+          '</div>' +
+          '<div class="form-field">' +
+            '<label for="author-input">作者名 <span class="optional">（选填）</span></label>' +
+            '<input id="author-input" name="author" class="text-input" type="text" ' +
+              'autocomplete="nickname" placeholder="不填则显示「匿名」" value="' +
+              escapeHtml(lastAuthor) + '">' +
+            '<p class="field-error" id="author-error" hidden></p>' +
+          '</div>' +
+          '<p class="form-error" id="form-error" hidden></p>' +
+          '<div class="form-actions">' +
+            '<button type="submit" class="btn btn-primary">提交</button>' +
+            '<button type="button" class="btn" id="cancel-btn">取消</button>' +
+          '</div>' +
+        '</form>' +
+      '</section>';
+
+    var form = document.getElementById('new-form');
+    var titleInput = document.getElementById('title-input');
+    var categoryInput = document.getElementById('category-input');
+    var contentInput = document.getElementById('content-input');
+    var authorInput = document.getElementById('author-input');
+    var contentCounter = document.getElementById('content-counter');
+    var formError = document.getElementById('form-error');
+
+    function updateCounter() {
+      contentCounter.textContent = '已输入 ' + Array.from(contentInput.value).length + ' / 5000';
+    }
+
+    updateCounter();
+
+    titleInput.addEventListener('input', function () {
+      setFieldError('title', '');
+    });
+    categoryInput.addEventListener('change', function () {
+      setFieldError('category', '');
+    });
+    contentInput.addEventListener('input', function () {
+      updateCounter();
+      setFieldError('content', '');
+    });
+    authorInput.addEventListener('input', function () {
+      setFieldError('author', '');
+    });
+
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      clearAllFieldErrors();
+      formError.hidden = true;
+      formError.textContent = '';
+
+      Store.add({
+        title: titleInput.value,
+        content: contentInput.value,
+        category: categoryInput.value,
+        author: authorInput.value,
+      }).then(function (entry) {
+        Store.setLastAuthor(authorInput.value);
+        showToast('提交成功');
+        goToHash('#/p/' + encodeURIComponent(entry.id));
+      }).catch(function (err) {
+        if (err && err.fields) {
+          var firstInvalid = null;
+          ['title', 'category', 'content', 'author'].forEach(function (name) {
+            if (err.fields[name]) {
+              setFieldError(name, err.fields[name]);
+              if (!firstInvalid) firstInvalid = name;
+            }
+          });
+          if (firstInvalid) {
+            var inputEl = document.getElementById(firstInvalid + '-input');
+            if (inputEl) inputEl.focus();
+          }
+          return;
+        }
+        formError.textContent = (err && err.message) ? err.message : '提交失败，请重试';
+        formError.hidden = false;
+        showToast('提交失败');
+      });
+    });
+
+    document.getElementById('cancel-btn').addEventListener('click', function () {
+      goToHash(lastListHash || '#/');
+    });
+  }
+
+  function render() {
+    // 离开列表页时取消尚未触发的搜索防抖，避免迟到的回调改写当前路由。
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    var route = parseHash();
+    if (route.view === 'list') {
+      lastListHash = window.location.hash || '#/';
+      renderList(route.params);
+    } else if (route.view === 'detail') {
+      renderDetail(route.id);
+    } else {
+      renderNew();
+    }
+  }
+
+  // 数据加载失败时显示错误页，不白屏。
+  function renderLoadError() {
+    appEl.innerHTML =
+      '<section class="view view-list">' +
+        '<div class="empty-state">' +
+          '<h1 class="page-title">数据加载失败</h1>' +
+          '<p class="page-subtitle">请检查网络后重试。v2 需要部署后访问，本地双击打开无法加载数据。</p>' +
+          '<p><button type="button" class="btn" id="reload-btn">重新加载</button></p>' +
+        '</div>' +
+      '</section>';
+    document.getElementById('reload-btn').addEventListener('click', function () {
+      window.location.reload();
+    });
+  }
+
+  // 先从服务端拉数据，拉到之后再按 hash 渲染；hash 变化时同样等数据就绪。
+  var dataReady = Store.load();
+  dataReady.catch(function (err) {
+    console.warn('数据加载失败', err);
+    renderLoadError();
+  });
+
+  function renderWhenReady() {
+    dataReady.then(render, function () {
+      // 加载失败时 renderLoadError 已在上面显示，不再重复渲染。
+    });
+  }
+
+  window.addEventListener('hashchange', renderWhenReady);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', renderWhenReady);
+  } else {
+    renderWhenReady();
+  }
+})();

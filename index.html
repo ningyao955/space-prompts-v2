@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muse 空间提示词</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#/">Muse 空间提示词</a>
+      <a class="btn btn-primary" href="#/new">提交提示词</a>
+    </div>
+  </header>
+
+  <main id="app"></main>
+
+  <div id="toast" hidden></div>
+
+  <!-- v2：种子数据由服务端 /api/prompts 提供，不再由浏览器加载 data/seed.js。 -->
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

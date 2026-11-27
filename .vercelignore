@@ -1,0 +1,4 @@
+# 以下文件只用于本地开发测试，不部署到 Vercel。
+scripts/
+test/
+.gitignore
