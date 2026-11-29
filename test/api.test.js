@@ -105,6 +105,43 @@ test('提交：合法提交 201，返回条目 + 删除凭证，列表里能看�
   global.__testEntry = data;
 });
 
+test('图片：合法 data URL 提交 201，列表里能看到 image；非法与超大被 400 拒绝', async () => {
+  // 1x1 PNG（程序化生成的小图），远小于上限。
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const res = await postPrompt({
+    title: '带图测试',
+    content: '这是一条带图片的测试提示词。',
+    category: '其他',
+    author: '',
+    image: tinyPng,
+  });
+  assert.equal(res.status, 201);
+  const data = await res.json();
+  assert.equal(data.prompt.image, tinyPng);
+
+  const prompts = await listPrompts();
+  assert.equal(prompts.length, 20);
+  const found = prompts.find((p) => p.id === data.prompt.id);
+  assert.ok(found, '列表里应有带图条目');
+  assert.equal(found.image, tinyPng);
+  global.__testImageEntry = data;
+
+  // 非法：不支持的 GIF、非 data URL、超大（>700KB 字符）都被拒绝，且不入库、不耗限流额度。
+  const badCases = [
+    [{ title: 't', content: 'x', category: '其他', author: '', image: 'data:image/gif;base64,R0lGODdhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==' }, 'image'],
+    [{ title: 't', content: 'x', category: '其他', author: '', image: 'https://example.com/a.jpg' }, 'image'],
+    [{ title: 't', content: 'x', category: '其他', author: '', image: 'data:image/jpeg;base64,' + 'A'.repeat(700 * 1024) }, 'image'],
+  ];
+  for (const [body, field] of badCases) {
+    const bad = await postPrompt(body);
+    assert.equal(bad.status, 400, '应拒绝：' + JSON.stringify(body).slice(0, 120));
+    const badData = await bad.json();
+    assert.ok(badData.fields && badData.fields[field], '应返回 ' + field + ' 字段错误');
+  }
+  const after = await listPrompts();
+  assert.equal(after.length, 20);
+});
+
 test('校验：空标题、非法分类、超长正文、超长作者名都被 400 拒绝', async () => {
   const cases = [
     [{ title: '', content: 'x', category: '其他', author: '' }, 'title'],
@@ -124,10 +161,10 @@ test('校验：空标题、非法分类、超长正文、超长作者名都被 4
   }
   // 校验失败不入库。
   const prompts = await listPrompts();
-  assert.equal(prompts.length, 19);
+  assert.equal(prompts.length, 20);
 });
 
-test('删除：错凭证 403，对凭证 200，删完列表恢复 18 条，再删 404', async () => {
+test('删除：错凭证 403，对凭证 200，删完列表恢复 19 条（带图条目还在），再删 404', async () => {
   const { prompt, deleteToken } = global.__testEntry;
 
   const wrong = await fetch(BASE + '/api/prompts?id=' + prompt.id, {
@@ -143,7 +180,7 @@ test('删除：错凭证 403，对凭证 200，删完列表恢复 18 条，再�
   assert.equal(ok.status, 200);
 
   const prompts = await listPrompts();
-  assert.equal(prompts.length, 18);
+  assert.equal(prompts.length, 19);
   assert.equal(prompts.find((p) => p.id === prompt.id), undefined);
 
   const again = await fetch(BASE + '/api/prompts?id=' + prompt.id, {
@@ -154,15 +191,15 @@ test('删除：错凭证 403，对凭证 200，删完列表恢复 18 条，再�
 });
 
 test('限流：同一 IP 一小时内第 6 次合法提交返回 429', async () => {
-  // 前面已成功提交 1 次（计 1 次额度），这里再提交 4 次（共 5 次），第 6 次应被拦。
-  for (let i = 0; i < 4; i++) {
+  // 前面已成功提交 2 次（普通提交 + 带图提交，计 2 次额度），这里再提交 3 次（共 5 次），第 6 次应被拦。
+  for (let i = 0; i < 3; i++) {
     const res = await postPrompt({
       title: '限流测试 ' + i,
       content: '内容',
       category: '其他',
       author: '',
     });
-    assert.equal(res.status, 201, '第 ' + (i + 2) + ' 次提交应成功');
+    assert.equal(res.status, 201, '第 ' + (i + 3) + ' 次提交应成功');
   }
   const limited = await postPrompt({
     title: '限流测试 5',

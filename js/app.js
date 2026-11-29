@@ -385,7 +385,7 @@
   }
 
   function clearAllFieldErrors() {
-    ['title', 'category', 'content', 'author'].forEach(function (name) {
+    ['title', 'category', 'content', 'author', 'image'].forEach(function (name) {
       setFieldError(name, '');
     });
   }
@@ -501,6 +501,16 @@
               escapeHtml(lastAuthor) + '">' +
             '<p class="field-error" id="author-error" hidden></p>' +
           '</div>' +
+          '<div class="form-field">' +
+            '<label for="image-input">封面图片 <span class="optional">（选填）</span></label>' +
+            '<input id="image-input" name="image" class="file-input" type="file" accept="image/*">' +
+            '<p class="field-hint">可选。图片会自动压缩到最长边 800px（JPEG 质量 0.75），压缩后仍超过 500KB 会被拒绝。</p>' +
+            '<div class="image-preview" id="image-preview" hidden>' +
+              '<img id="image-preview-img" alt="封面图片预览">' +
+              '<button type="button" class="btn btn-small" id="image-remove-btn">移除图片</button>' +
+            '</div>' +
+            '<p class="field-error" id="image-error" hidden></p>' +
+          '</div>' +
           '<p class="form-error" id="form-error" hidden></p>' +
           '<div class="form-actions">' +
             '<button type="submit" class="btn btn-primary">提交</button>' +
@@ -537,17 +547,120 @@
       setFieldError('author', '');
     });
 
+    // 封面图片：选图后用 canvas 压缩到最长边 800px、JPEG 质量 0.75；
+    // 压缩后仍超过 500KB 则拒绝。压缩好的 data URL 随提交一起发给服务端。
+    var MAX_IMAGE_SIDE = 800;
+    var MAX_IMAGE_BYTES = 500 * 1024;
+    var imageInput = document.getElementById('image-input');
+    var imagePreview = document.getElementById('image-preview');
+    var imagePreviewImg = document.getElementById('image-preview-img');
+    var imageRemoveBtn = document.getElementById('image-remove-btn');
+    var selectedImage = '';
+    var imageProcessing = false;
+
+    function dataUrlBytes(dataUrl) {
+      var comma = dataUrl.indexOf(',');
+      var b64 = comma === -1 ? '' : dataUrl.slice(comma + 1);
+      return Math.floor(b64.length * 3 / 4);
+    }
+
+    function compressImage(file) {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onerror = function () {
+          reject(new Error('读取图片失败，请重试'));
+        };
+        reader.onload = function () {
+          var img = new Image();
+          img.onerror = function () {
+            reject(new Error('图片无法读取，请换一张'));
+          };
+          img.onload = function () {
+            var scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+            var width = Math.max(1, Math.round(img.naturalWidth * scale));
+            var height = Math.max(1, Math.round(img.naturalHeight * scale));
+            var canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            var ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('浏览器不支持图片处理，请换一个浏览器'));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, width, height);
+            var dataUrl;
+            try {
+              dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+            } catch (err) {
+              reject(new Error('图片压缩失败，请换一张'));
+              return;
+            }
+            if (dataUrlBytes(dataUrl) > MAX_IMAGE_BYTES) {
+              reject(new Error('图片压缩后仍超过 500KB，请换一张更小的图'));
+              return;
+            }
+            resolve(dataUrl);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function clearImage() {
+      selectedImage = '';
+      imageInput.value = '';
+      imagePreviewImg.removeAttribute('src');
+      imagePreview.hidden = true;
+      setFieldError('image', '');
+    }
+
+    imageInput.addEventListener('change', function () {
+      var file = imageInput.files && imageInput.files[0];
+      if (!file) {
+        clearImage();
+        return;
+      }
+      if (!file.type || file.type.indexOf('image/') !== 0) {
+        clearImage();
+        setFieldError('image', '请选择图片文件');
+        return;
+      }
+      imageProcessing = true;
+      setFieldError('image', '');
+      compressImage(file).then(function (dataUrl) {
+        selectedImage = dataUrl;
+        imagePreviewImg.src = dataUrl;
+        imagePreview.hidden = false;
+      }).catch(function (err) {
+        var message = (err && err.message) ? err.message : '图片处理失败';
+        clearImage();
+        setFieldError('image', message);
+      }).then(function () {
+        imageProcessing = false;
+      });
+    });
+
+    imageRemoveBtn.addEventListener('click', clearImage);
+
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       clearAllFieldErrors();
       formError.hidden = true;
       formError.textContent = '';
 
+      if (imageProcessing) {
+        formError.textContent = '图片处理中，请稍候再提交';
+        formError.hidden = false;
+        return;
+      }
+
       Store.add({
         title: titleInput.value,
         content: contentInput.value,
         category: categoryInput.value,
         author: authorInput.value,
+        image: selectedImage,
       }).then(function (entry) {
         Store.setLastAuthor(authorInput.value);
         showToast('提交成功');
@@ -555,7 +668,7 @@
       }).catch(function (err) {
         if (err && err.fields) {
           var firstInvalid = null;
-          ['title', 'category', 'content', 'author'].forEach(function (name) {
+          ['title', 'category', 'content', 'author', 'image'].forEach(function (name) {
             if (err.fields[name]) {
               setFieldError(name, err.fields[name]);
               if (!firstInvalid) firstInvalid = name;

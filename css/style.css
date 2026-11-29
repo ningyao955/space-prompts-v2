@@ -572,6 +572,59 @@ a {
   text-align: right;
 }
 
+/* ---------- 提交页：封面图片上传 ---------- */
+
+.file-input {
+  width: 100%;
+  padding: 11px 13px;
+  border: 1px solid #dfe0ea;
+  border-radius: 10px;
+  background: #fcfcff;
+  color: #2d2f3a;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.file-input:focus {
+  outline: none;
+  border-color: #6c5ce7;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.13);
+}
+
+.file-input.has-error {
+  border-color: #e05b4f;
+  background: #fff8f7;
+}
+
+.field-hint {
+  margin: 6px 0 0;
+  color: #9a9cab;
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.image-preview {
+  margin-top: 12px;
+}
+
+.image-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: 10px;
+  border: 1px solid #dfe0ea;
+}
+
+.image-preview .btn {
+  margin-top: 8px;
+}
+
+.btn-small {
+  padding: 7px 12px;
+  font-size: 0.85rem;
+}
+
 .field-error {
   margin: 6px 0 0;
   color: #d24b3f;

@@ -17,6 +17,11 @@ const CATEGORIES = ['生活记录', '工作办公', '学习效率', '娱乐玩�
 const RATE_LIMIT_PER_HOUR = 5;
 const RATE_WINDOW_SECONDS = 3600;
 
+// 封面图 data URL 长度上限（约 700KB 字符）：前端把图片压缩到 500KB 以内才放行，
+// 这里留一点余量，只做兜底；超过直接 400。
+const MAX_IMAGE_CHARS = 700 * 1024;
+const IMAGE_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
 // ---- 种子数据：唯一来源就是 data/seed.js（v1.3 原样），服务端直接 require，
 // 不在任何地方复制一份，避免两份数据漂移。 ----
 let SEEDS = [];
@@ -62,6 +67,8 @@ function validate(input) {
   const content = typeof data.content === 'string' ? data.content.trim() : '';
   const category = typeof data.category === 'string' ? data.category : '';
   const author = typeof data.author === 'string' ? data.author.trim() : '';
+  // image 可选：data URL（JPEG / PNG / WebP）；空串、null、缺失都当作无图。
+  const image = typeof data.image === 'string' ? data.image.trim() : '';
 
   if (!title) {
     fields.title = '请输入标题';
@@ -85,7 +92,15 @@ function validate(input) {
     fields.author = '作者名不能超过 30 字';
   }
 
-  return { fields, values: { title, content, category, author } };
+  if (image) {
+    if (!IMAGE_DATA_URL_RE.test(image)) {
+      fields.image = '图片格式不正确，仅支持 JPEG / PNG / WebP';
+    } else if (image.length > MAX_IMAGE_CHARS) {
+      fields.image = '图片太大，压缩后仍超过 500KB，请换一张更小的图';
+    }
+  }
+
+  return { fields, values: { title, content, category, author, image } };
 }
 
 function makeId() {
@@ -237,6 +252,7 @@ async function handlePost(req, res) {
     createdAt: Date.now(),
     source: 'local',
   };
+  if (check.values.image) entry.image = check.values.image;
   const token = makeToken();
   await saveUserEntry(entry, token);
   return res.status(201).json({ prompt: publicEntry(entry), deleteToken: token });

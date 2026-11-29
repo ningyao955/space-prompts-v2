@@ -150,6 +150,8 @@
     var content = typeof data.content === 'string' ? data.content.trim() : '';
     var category = typeof data.category === 'string' ? data.category : '';
     var author = typeof data.author === 'string' ? data.author.trim() : '';
+    // image 可选：前端压缩好的 data URL，原样传给服务端校验；空串表示无图。
+    var image = typeof data.image === 'string' ? data.image : '';
 
     if (!title) {
       fields.title = '请输入标题';
@@ -173,7 +175,7 @@
       fields.author = '作者名不能超过 30 字';
     }
 
-    return { fields: fields, values: { title: title, content: content, category: category, author: author } };
+    return { fields: fields, values: { title: title, content: content, category: category, author: author, image: image } };
   }
 
   // 提交到服务端。成功后把删除凭证存到本机，并把新条目放进缓存，返回新条目（Promise）。
