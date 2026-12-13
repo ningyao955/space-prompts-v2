@@ -258,7 +258,7 @@ test('提交页脚本包含生成面板、头像分区和预览字段', async ()
   const script = await fetch(BASE + '/js/app.js');
   assert.equal(script.status, 200);
   const source = await script.text();
-  ['gen-idea', 'gen-preview', 'avatar-style', 'avatar-card', 'gen-fill-btn'].forEach((id) => {
+  ['gen-idea', 'gen-preview', 'avatar-style', 'avatar-card', 'gen-copy-btn', 'gen-share-btn'].forEach((id) => {
     assert.ok(source.includes(id), '缺少 UI 标记 ' + id);
   });
 });

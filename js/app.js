@@ -11,7 +11,6 @@
   var searchTimer = null;
   var toastTimer = null;
   var isComposing = false;
-  var genSource = '';
 
   // 列表页中需要复用的节点，只重渲染结果区时使用。
   var searchInput = null;
@@ -319,6 +318,24 @@
     return succeeded;
   }
 
+  function copyToClipboard(text, onResult) {
+    function tryLegacy() {
+      onResult(legacyCopy(text));
+    }
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        navigator.clipboard.writeText(text).then(function () {
+          onResult(true);
+        }, tryLegacy);
+      } catch (err) {
+        tryLegacy();
+      }
+    } else {
+      tryLegacy();
+    }
+  }
+
   function copyPromptText(text, button) {
     var restoreTimer = null;
 
@@ -344,21 +361,7 @@
       button.focus();
     }
 
-    function tryLegacy() {
-      markResult(legacyCopy(text));
-    }
-
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      try {
-        navigator.clipboard.writeText(text).then(function () {
-          markResult(true);
-        }, tryLegacy);
-      } catch (err) {
-        tryLegacy();
-      }
-    } else {
-      tryLegacy();
-    }
+    copyToClipboard(text, markResult);
   }
 
   // 相同 hash 不会触发 hashchange，需要主动重渲染。
@@ -480,7 +483,7 @@
         '</div>' +
         '<section class="ai-panel" aria-labelledby="gen-heading">' +
           '<div class="ai-panel-heading"><div><h2 id="gen-heading">AI 生成提示词</h2>' +
-            '<p>一句话描述你想做的空间，AI 帮你写成完整提示词，可改完再提交</p></div></div>' +
+            '<p>一句话描述你想做的空间，AI 帮你写成完整提示词。生成内容默认仅自己可见，点「分享到主页」才会公开。</p></div></div>' +
           '<div class="form-field"><label for="gen-idea">想做什么空间</label>' +
             '<textarea id="gen-idea" class="text-input" rows="2" maxlength="400" ' +
               'placeholder="例如：帮我管 10 个人的节日礼物"></textarea>' +
@@ -524,7 +527,8 @@
             '<div class="form-field"><label for="gen-content">提示词正文</label>' +
               '<textarea id="gen-content" class="textarea-input" rows="10"></textarea>' +
               '<p class="char-counter" id="gen-content-counter">已输入 0 / 5000</p></div>' +
-            '<div class="gen-preview-actions"><button type="button" class="btn btn-primary" id="gen-fill-btn">填入提交表单</button>' +
+            '<div class="gen-preview-actions"><button type="button" class="btn btn-primary" id="gen-copy-btn">复制提示词</button>' +
+              '<button type="button" class="btn" id="gen-share-btn">分享到主页</button>' +
               '<button type="button" class="btn" id="gen-again-btn">再生成一次</button></div>' +
           '</div>' +
         '</section>' +
@@ -661,14 +665,32 @@
       document.getElementById('gen-content-counter').textContent =
         '已输入 ' + Array.from(this.value).length + ' / 5000';
     });
-    document.getElementById('gen-fill-btn').addEventListener('click', function () {
-      titleInput.value = document.getElementById('gen-title').value;
-      categoryInput.value = document.getElementById('gen-preview-category').value;
-      contentInput.value = document.getElementById('gen-content').value;
-      updateCounter();
-      genSource = 'ai';
-      form.scrollIntoView();
-      showToast('已填入表单，检查后提交');
+    document.getElementById('gen-copy-btn').addEventListener('click', function () {
+      copyToClipboard(document.getElementById('gen-content').value, function (succeeded) {
+        showToast(succeeded ? '已复制，粘贴到你的 Muse 里用' : '复制失败，请手动选中复制');
+      });
+    });
+    document.getElementById('gen-share-btn').addEventListener('click', function () {
+      var shareButton = this;
+      if (shareButton.disabled) return;
+      shareButton.disabled = true;
+      genError.hidden = true;
+      genError.textContent = '';
+      Store.add({
+        title: document.getElementById('gen-title').value,
+        content: document.getElementById('gen-content').value,
+        category: document.getElementById('gen-preview-category').value,
+        author: Store.getLastAuthor(),
+        image: '',
+        source: 'ai',
+      }).then(function (entry) {
+        showToast('已分享到主页');
+        goToHash('#/p/' + encodeURIComponent(entry.id));
+      }).catch(function (err) {
+        genError.textContent = err && err.message ? err.message : '分享失败，请重试';
+        genError.hidden = false;
+        shareButton.disabled = false;
+      });
     });
 
     function updateCounter() {
@@ -805,9 +827,7 @@
         category: categoryInput.value,
         author: authorInput.value,
         image: selectedImage,
-        source: genSource,
       }).then(function (entry) {
-        genSource = '';
         Store.setLastAuthor(authorInput.value);
         showToast('提交成功');
         goToHash('#/p/' + encodeURIComponent(entry.id));
