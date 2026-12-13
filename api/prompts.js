@@ -250,7 +250,7 @@ async function handlePost(req, res) {
     category: check.values.category,
     author: check.values.author,
     createdAt: Date.now(),
-    source: 'local',
+    source: input.source === 'ai' ? 'ai' : 'local',
   };
   if (check.values.image) entry.image = check.values.image;
   const token = makeToken();

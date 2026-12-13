@@ -63,7 +63,7 @@
         ? entry.createdAt
         : Date.now(),
       image: typeof entry.image === 'string' ? entry.image : '',
-      source: entry.source === 'seed' ? 'seed' : 'local',
+      source: entry.source === 'seed' ? 'seed' : (entry.source === 'ai' ? 'ai' : 'local'),
       mine: isMine(entry.id),
     };
   }
@@ -187,10 +187,13 @@
       return Promise.reject(validationError);
     }
 
+    var body = check.values;
+    if (input && input.source === 'ai') body.source = 'ai';
+
     return fetch('/api/prompts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(check.values),
+      body: JSON.stringify(body),
     })
       .then(function (res) {
         return readJson(res).then(function (data) {
@@ -217,6 +220,22 @@
         if (err instanceof TypeError) throw new Error('提交失败：网络异常，请检查网络后重试');
         throw err;
       });
+  }
+
+  function generate(idea, category) {
+    return fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ idea: idea, category: category || '' }),
+    }).then(function (res) {
+      return readJson(res).then(function (data) {
+        if (!res.ok) throw new Error((data && data.error) || '生成失败，请重试');
+        return { title: data.title, content: data.content, category: data.category };
+      });
+    }).catch(function (err) {
+      if (err instanceof TypeError) throw new Error('生成失败：网络异常，请检查网络后重试');
+      throw err;
+    });
   }
 
   // 只允许删除本机提交过的条目（有删除凭证才发请求）。成功返回 true，否则返回 false。
@@ -276,6 +295,7 @@
     getById: getById,
     query: query,
     add: add,
+    generate: generate,
     remove: remove,
     getLastAuthor: getLastAuthor,
     setLastAuthor: setLastAuthor,

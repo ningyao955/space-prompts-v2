@@ -48,6 +48,14 @@ async function postPrompt(body) {
   });
 }
 
+async function postGenerate(body) {
+  return fetch(BASE + '/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 async function listPrompts() {
   const res = await fetch(BASE + '/api/prompts');
   assert.equal(res.status, 200);
@@ -222,4 +230,35 @@ test('静态页面：首页 200，含站名；种子配图能拿到', async () =
   const img = await fetch(BASE + '/images/gift-tracker.jpg');
   assert.equal(img.status, 200);
   assert.match(img.headers.get('content-type') || '', /image\/jpeg/);
+});
+
+test('生成接口：仅允许 POST，空想法和超过 200 码点均返回字段错误', async () => {
+  const get = await fetch(BASE + '/api/generate');
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get('allow'), 'POST');
+
+  const empty = await postGenerate({ idea: '   ' });
+  assert.equal(empty.status, 400);
+  assert.ok((await empty.json()).fields.idea);
+
+  const tooLong = await postGenerate({ idea: '😀'.repeat(201) });
+  assert.equal(tooLong.status, 400);
+  assert.ok((await tooLong.json()).fields.idea);
+});
+
+test('生成接口：无本机 API key 时返回 503', {
+  skip: !!process.env.OPENAI_API_KEY && '本机 OPENAI_API_KEY 已配置，跳过缺 key 路径',
+}, async () => {
+  const res = await postGenerate({ idea: '做一个家庭读书计划' });
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, '生成服务暂未配置，请稍后再试');
+});
+
+test('提交页脚本包含生成面板、头像分区和预览字段', async () => {
+  const script = await fetch(BASE + '/js/app.js');
+  assert.equal(script.status, 200);
+  const source = await script.text();
+  ['gen-idea', 'gen-preview', 'avatar-style', 'avatar-card', 'gen-fill-btn'].forEach((id) => {
+    assert.ok(source.includes(id), '缺少 UI 标记 ' + id);
+  });
 });

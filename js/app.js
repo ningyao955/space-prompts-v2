@@ -11,6 +11,7 @@
   var searchTimer = null;
   var toastTimer = null;
   var isComposing = false;
+  var genSource = '';
 
   // 列表页中需要复用的节点，只重渲染结果区时使用。
   var searchInput = null;
@@ -158,6 +159,7 @@
       coverHtml(prompt, 'card-image') +
       '<div class="card-top">' +
         '<span class="category-tag">' + escapeHtml(prompt.category) + '</span>' +
+        (prompt.source === 'ai' ? '<span class="badge-ai">AI 生成</span>' : '') +
         (isMine ? '<span class="badge-my">我的</span>' : '') +
       '</div>' +
       '<h2 class="card-title">' + escapeHtml(prompt.title) + '</h2>' +
@@ -238,15 +240,17 @@
 
     appEl.innerHTML =
       '<section class="view view-list">' +
-        '<div class="list-intro">' +
-          '<h1 class="page-title">发现提示词</h1>' +
-          '<p class="page-subtitle">挑一条，带进你的下一次想象。</p>' +
-        '</div>' +
-        '<div class="search-row">' +
-          '<input id="search-input" class="search-input" type="search" ' +
-            'placeholder="搜索标题或正文，空格分隔多个关键词" aria-label="搜索提示词" ' +
-            'autocomplete="off" value="' + escapeHtml(q) + '">' +
-        '</div>' +
+        '<section class="list-hero">' +
+          '<div class="list-intro">' +
+            '<h1 class="page-title">发现提示词</h1>' +
+            '<p class="page-subtitle">挑一条，带进你的下一次想象。</p>' +
+          '</div>' +
+          '<div class="search-row">' +
+            '<input id="search-input" class="search-input" type="search" ' +
+              'placeholder="搜索标题或正文，空格分隔多个关键词" aria-label="搜索提示词" ' +
+              'autocomplete="off" value="' + escapeHtml(q) + '">' +
+          '</div>' +
+        '</section>' +
         '<div class="category-bar" id="category-bar" role="group" aria-label="按分类筛选">' +
           categories.map(categoryButtonHtml).join('') +
         '</div>' +
@@ -419,6 +423,7 @@
           coverHtml(prompt, 'detail-image') +
           '<div class="detail-tags">' +
             '<span class="category-tag">' + escapeHtml(prompt.category) + '</span>' +
+            (prompt.source === 'ai' ? '<span class="badge-ai">AI 生成</span>' : '') +
             (isMine ? '<span class="badge-my">我的</span>' : '') +
           '</div>' +
           '<h1 class="detail-title">' + escapeHtml(prompt.title) + '</h1>' +
@@ -473,6 +478,56 @@
           '<h1 class="page-title">提交提示词</h1>' +
           '<p class="page-subtitle">提交后会立刻出现在网站上，所有人都能看到。</p>' +
         '</div>' +
+        '<section class="ai-panel" aria-labelledby="gen-heading">' +
+          '<div class="ai-panel-heading"><div><h2 id="gen-heading">AI 生成提示词</h2>' +
+            '<p>一句话描述你想做的空间，AI 帮你写成完整提示词，可改完再提交</p></div></div>' +
+          '<div class="form-field"><label for="gen-idea">想做什么空间</label>' +
+            '<textarea id="gen-idea" class="text-input" rows="2" maxlength="400" ' +
+              'placeholder="例如：帮我管 10 个人的节日礼物"></textarea>' +
+            '<p class="char-counter" id="gen-idea-counter">已输入 0 / 200</p></div>' +
+          '<div class="form-field"><label for="gen-category">分类</label>' +
+            '<select id="gen-category" class="select-input"><option value="">自动</option>' + options +
+            '</select></div>' +
+          '<div class="form-field"><span class="form-label">试试这些灵感</span><div class="chip-list">' +
+            '<button type="button" class="category-chip gen-example" data-idea="帮我管 10 个人的节日礼物">帮我管 10 个人的节日礼物</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="盯着学校发来的活动邮件">盯着学校发来的活动邮件</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="给我的 Muse 设计一个毛绒玩偶头像" data-category="娱乐玩法">给我的 Muse 设计一个毛绒玩偶头像</button>' +
+          '</div></div>' +
+          '<div class="avatar-picker"><h3>头像</h3>' +
+            '<p class="field-hint">选择一种画风，或从角色灵感开始</p>' +
+            '<div class="chip-list avatar-styles">' +
+              '<button type="button" class="category-chip avatar-style" data-style="像素风" aria-pressed="false">像素风</button>' +
+              '<button type="button" class="category-chip avatar-style" data-style="3D 公仔风" aria-pressed="false">3D 公仔</button>' +
+              '<button type="button" class="category-chip avatar-style" data-style="日系动漫风" aria-pressed="false">日系动漫</button>' +
+              '<button type="button" class="category-chip avatar-style" data-style="未来科技机器人风" aria-pressed="false">未来科技机器人</button>' +
+              '<button type="button" class="category-chip avatar-style" data-style="专业商务助理风" aria-pressed="false">专业商务助理</button>' +
+              '<button type="button" class="category-chip avatar-style" data-style="剪纸拼贴风" aria-pressed="false">剪纸拼贴</button>' +
+            '</div>' +
+            '<div class="avatar-examples">' +
+              '<button type="button" class="avatar-card" data-avatar="Cozy Coach" data-description="温暖耐心、善于鼓励的陪伴教练">' +
+                '<strong>Cozy Coach</strong><span>温暖耐心，善于鼓励</span></button>' +
+              '<button type="button" class="avatar-card" data-avatar="Night-Owl Witch" data-description="夜猫子女巫，聪明俏皮又有点神秘">' +
+                '<strong>Night-Owl Witch</strong><span>聪明俏皮，带点神秘</span></button>' +
+              '<button type="button" class="avatar-card" data-avatar="Space Robot" data-description="好奇可靠、热爱探索的太空机器人">' +
+                '<strong>Space Robot</strong><span>好奇可靠，热爱探索</span></button>' +
+              '<button type="button" class="avatar-card" data-avatar="Tiny Dragon" data-description="勇敢可爱、喜欢收集宝物的小龙">' +
+                '<strong>Tiny Dragon</strong><span>勇敢可爱，喜欢收集宝物</span></button>' +
+            '</div>' +
+          '</div>' +
+          '<p class="field-error" id="gen-error" hidden></p>' +
+          '<button type="button" class="btn btn-primary" id="gen-btn">生成提示词</button>' +
+          '<div class="gen-preview" id="gen-preview" hidden>' +
+            '<div class="form-field"><label for="gen-title">标题</label>' +
+              '<input id="gen-title" class="text-input" type="text"></div>' +
+            '<div class="form-field"><label for="gen-preview-category">分类</label>' +
+              '<select id="gen-preview-category" class="select-input">' + options + '</select></div>' +
+            '<div class="form-field"><label for="gen-content">提示词正文</label>' +
+              '<textarea id="gen-content" class="textarea-input" rows="10"></textarea>' +
+              '<p class="char-counter" id="gen-content-counter">已输入 0 / 5000</p></div>' +
+            '<div class="gen-preview-actions"><button type="button" class="btn btn-primary" id="gen-fill-btn">填入提交表单</button>' +
+              '<button type="button" class="btn" id="gen-again-btn">再生成一次</button></div>' +
+          '</div>' +
+        '</section>' +
         '<form class="prompt-form" id="new-form" novalidate>' +
           '<div class="form-field">' +
             '<label for="title-input">标题 <span class="required">*</span></label>' +
@@ -526,6 +581,95 @@
     var authorInput = document.getElementById('author-input');
     var contentCounter = document.getElementById('content-counter');
     var formError = document.getElementById('form-error');
+    var genIdea = document.getElementById('gen-idea');
+    var genCategory = document.getElementById('gen-category');
+    var genError = document.getElementById('gen-error');
+    var genPreview = document.getElementById('gen-preview');
+    var avatarStyle = '';
+    var avatarDescription = '';
+
+    function updateIdeaCounter() {
+      document.getElementById('gen-idea-counter').textContent =
+        '已输入 ' + Array.from(genIdea.value).length + ' / 200';
+    }
+
+    function selectAvatarStyle(style, button) {
+      avatarStyle = avatarStyle === style ? '' : style;
+      document.querySelectorAll('.avatar-style').forEach(function (item) {
+        var active = item === button && avatarStyle === style;
+        item.classList.toggle('is-active', active);
+        item.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (avatarDescription || avatarStyle) {
+        genIdea.value = '给我的 Muse 设计一个头像，' + avatarDescription +
+          (avatarDescription && avatarStyle ? '，' : '') + avatarStyle;
+        genCategory.value = '娱乐玩法';
+        updateIdeaCounter();
+      }
+    }
+
+    function runGeneration() {
+      genError.hidden = true;
+      genError.textContent = '';
+      var buttons = [document.getElementById('gen-btn'), document.getElementById('gen-again-btn')];
+      buttons.forEach(function (button) {
+        if (button) { button.disabled = true; button.textContent = '生成中…'; }
+      });
+      Store.generate(genIdea.value, genCategory.value).then(function (result) {
+        document.getElementById('gen-title').value = result.title;
+        document.getElementById('gen-content').value = result.content;
+        document.getElementById('gen-preview-category').value = result.category;
+        document.getElementById('gen-content-counter').textContent =
+          '已输入 ' + Array.from(result.content).length + ' / 5000';
+        genPreview.hidden = false;
+      }).catch(function (err) {
+        genError.textContent = err && err.message ? err.message : '生成失败，请重试';
+        genError.hidden = false;
+      }).then(function () {
+        buttons.forEach(function (button, index) {
+          if (button) { button.disabled = false; button.textContent = index === 0 ? '生成提示词' : '再生成一次'; }
+        });
+      });
+    }
+
+    genIdea.addEventListener('input', updateIdeaCounter);
+    document.querySelectorAll('.gen-example').forEach(function (button) {
+      button.addEventListener('click', function () {
+        genIdea.value = button.getAttribute('data-idea') || '';
+        if (button.getAttribute('data-category')) genCategory.value = button.getAttribute('data-category');
+        updateIdeaCounter();
+      });
+    });
+    document.querySelectorAll('.avatar-style').forEach(function (button) {
+      button.addEventListener('click', function () { selectAvatarStyle(button.getAttribute('data-style'), button); });
+    });
+    document.querySelectorAll('.avatar-card').forEach(function (button) {
+      button.addEventListener('click', function () {
+        avatarDescription = button.getAttribute('data-description') || '';
+        document.querySelectorAll('.avatar-card').forEach(function (item) {
+          item.classList.toggle('is-active', item === button);
+        });
+        genIdea.value = '给我的 Muse 设计一个头像，' + avatarDescription +
+          (avatarStyle ? '，' + avatarStyle : '');
+        genCategory.value = '娱乐玩法';
+        updateIdeaCounter();
+      });
+    });
+    document.getElementById('gen-btn').addEventListener('click', runGeneration);
+    document.getElementById('gen-again-btn').addEventListener('click', runGeneration);
+    document.getElementById('gen-content').addEventListener('input', function () {
+      document.getElementById('gen-content-counter').textContent =
+        '已输入 ' + Array.from(this.value).length + ' / 5000';
+    });
+    document.getElementById('gen-fill-btn').addEventListener('click', function () {
+      titleInput.value = document.getElementById('gen-title').value;
+      categoryInput.value = document.getElementById('gen-preview-category').value;
+      contentInput.value = document.getElementById('gen-content').value;
+      updateCounter();
+      genSource = 'ai';
+      form.scrollIntoView();
+      showToast('已填入表单，检查后提交');
+    });
 
     function updateCounter() {
       contentCounter.textContent = '已输入 ' + Array.from(contentInput.value).length + ' / 5000';
@@ -661,7 +805,9 @@
         category: categoryInput.value,
         author: authorInput.value,
         image: selectedImage,
+        source: genSource,
       }).then(function (entry) {
+        genSource = '';
         Store.setLastAuthor(authorInput.value);
         showToast('提交成功');
         goToHash('#/p/' + encodeURIComponent(entry.id));

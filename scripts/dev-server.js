@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const handler = require('../api/prompts');
+const generateHandler = require('../api/generate');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = process.env.PORT || 3000;
@@ -26,7 +27,8 @@ const MIME = {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
-  if (url.pathname === '/api/prompts') {
+  if (url.pathname === '/api/prompts' || url.pathname === '/api/generate') {
+    const apiHandler = url.pathname === '/api/generate' ? generateHandler : handler;
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
@@ -49,20 +51,26 @@ const server = http.createServer((req, res) => {
       };
       const mockRes = {
         statusCode: 200,
+        headers: {},
         status(code) {
           this.statusCode = code;
           return this;
         },
-        setHeader() {},
+        // 真实 res 的 setHeader 会把头带到响应里；之前这里是空实现，
+        // handler 设的 Allow 头会被丢掉（GET /api/generate 的 405 测不到 Allow）。
+        setHeader(name, value) {
+          this.headers[name] = value;
+        },
         json(obj) {
           const payload = JSON.stringify(obj);
-          res.writeHead(this.statusCode, {
-            'Content-Type': 'application/json; charset=utf-8',
-          });
+          res.writeHead(
+            this.statusCode,
+            Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, this.headers)
+          );
           res.end(payload);
         },
       };
-      Promise.resolve(handler(mockReq, mockRes)).catch((err) => {
+      Promise.resolve(apiHandler(mockReq, mockRes)).catch((err) => {
         console.error('API 出错', err);
         if (!res.writableEnded) {
           res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
