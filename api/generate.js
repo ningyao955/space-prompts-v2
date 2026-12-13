@@ -104,20 +104,28 @@ async function handlePost(req, res) {
     content: '想做的空间（一句话）：' + idea +
       (category ? '\n希望的分类：' + category + '（如果不合适可改成 6 个分类里的一个）' : ''),
   });
+  // 6.3 优先；wawazz 的 /chat/completions 若还没接 6.3（400/404），自动退到 6.2 再试一次。
+  const models = ['gpt-6.3-astra', 'gpt-6-astra'];
   const controller = new AbortController();
   const timeout = setTimeout(function () { controller.abort(); }, 12000);
   try {
-    const response = await fetch(baseUrl + '/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'gpt-6.3-astra', messages: messages, temperature: 0.7, max_tokens: 1200 }),
-      signal: controller.signal,
-    });
-    if (!response.ok) return res.status(502).json({ error: '生成失败，请重试' });
-    const data = await response.json();
+    let data = null;
+    let lastStatus = 0;
+    for (let i = 0; i < models.length; i++) {
+      const response = await fetch(baseUrl + '/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: models[i], messages: messages, temperature: 0.7, max_tokens: 1200 }),
+        signal: controller.signal,
+      });
+      lastStatus = response.status;
+      if (response.ok) { data = await response.json(); break; }
+      if ((response.status === 400 || response.status === 404) && i === 0) continue;
+      return res.status(502).json({ error: '生成失败，请重试', upstream: lastStatus, model: models[i] });
+    }
     const result = parseResult(data && data.choices && data.choices[0] &&
       data.choices[0].message && data.choices[0].message.content);
-    if (!result) return res.status(502).json({ error: '生成结果异常，请再试一次' });
+    if (!result) return res.status(502).json({ error: '生成结果异常，请再试一次', upstream: lastStatus });
     try {
       const kv = process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN
         ? require('@vercel/kv').kv : null;
@@ -126,7 +134,7 @@ async function handlePost(req, res) {
     } catch (err) { mem.count += 1; }
     return res.status(200).json(result);
   } catch (err) {
-    return res.status(502).json({ error: '生成失败，请重试' });
+    return res.status(502).json({ error: '生成失败，请重试', upstream: lastStatus });
   } finally { clearTimeout(timeout); }
 }
 module.exports = async function handler(req, res) {
