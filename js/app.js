@@ -239,6 +239,21 @@
 
     appEl.innerHTML =
       '<section class="view view-list">' +
+        '<section class="ai-panel home-ai-panel" aria-labelledby="home-gen-heading">' +
+          '<div class="ai-panel-heading"><div><h1 id="home-gen-heading">AI 生成提示词</h1>' +
+            '<p>描述你想做的空间，AI 帮你写成完整提示词。</p></div></div>' +
+          '<div class="form-field"><label for="home-gen-idea">想做什么空间</label>' +
+            '<textarea id="home-gen-idea" class="text-input" rows="2" maxlength="400" ' +
+              'placeholder="例如：记录我每天背了多少单词"></textarea>' +
+            '<div class="home-gen-examples" aria-label="示例灵感">' +
+              '<button type="button" class="category-chip home-gen-example">记录我每天背了多少单词</button>' +
+              '<button type="button" class="category-chip home-gen-example">一个纳指 K 线看板</button>' +
+              '<button type="button" class="category-chip home-gen-example">修仙宗门养成游戏</button>' +
+              '<button type="button" class="category-chip home-gen-example">每周食堂新菜记录</button>' +
+            '</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-primary" id="home-gen-btn">开始生成</button>' +
+        '</section>' +
         '<section class="list-hero">' +
           '<div class="list-intro">' +
             '<h1 class="page-title">发现提示词</h1>' +
@@ -263,6 +278,18 @@
     resultArea = document.getElementById('result-area');
     resultCount = document.getElementById('result-count');
     categoryBar = document.getElementById('category-bar');
+
+    var homeIdea = document.getElementById('home-gen-idea');
+    document.querySelectorAll('.home-gen-example').forEach(function (button) {
+      button.addEventListener('click', function () {
+        homeIdea.value = button.textContent;
+        homeIdea.focus();
+      });
+    });
+    document.getElementById('home-gen-btn').addEventListener('click', function () {
+      sessionStorage.setItem('home-gen-idea', homeIdea.value);
+      window.location.hash = '#/new';
+    });
 
     searchInput.addEventListener('input', function (event) {
       if (isComposing || event.isComposing) return;
@@ -492,9 +519,10 @@
             '<select id="gen-category" class="select-input"><option value="">自动</option>' + options +
             '</select></div>' +
           '<div class="form-field"><span class="form-label">试试这些灵感</span><div class="chip-list">' +
-            '<button type="button" class="category-chip gen-example" data-idea="帮我管 10 个人的节日礼物">帮我管 10 个人的节日礼物</button>' +
-            '<button type="button" class="category-chip gen-example" data-idea="盯着学校发来的活动邮件">盯着学校发来的活动邮件</button>' +
-            '<button type="button" class="category-chip gen-example" data-idea="给我的 Muse 设计一个毛绒玩偶头像" data-category="娱乐玩法">给我的 Muse 设计一个毛绒玩偶头像</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="记录我每天背了多少单词">记录我每天背了多少单词</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="一个纳指 K 线看板">一个纳指 K 线看板</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="修仙宗门养成游戏">修仙宗门养成游戏</button>' +
+            '<button type="button" class="category-chip gen-example" data-idea="每周食堂新菜记录">每周食堂新菜记录</button>' +
           '</div></div>' +
           '<div class="avatar-picker"><h3>头像</h3>' +
             '<p class="field-hint">选择一种画风，或从角色灵感开始</p>' +
@@ -591,6 +619,13 @@
     var genPreview = document.getElementById('gen-preview');
     var avatarStyle = '';
     var avatarDescription = '';
+
+    var homeIdea = sessionStorage.getItem('home-gen-idea');
+    if (homeIdea !== null) {
+      genIdea.value = homeIdea;
+      sessionStorage.removeItem('home-gen-idea');
+      updateIdeaCounter();
+    }
 
     function updateIdeaCounter() {
       document.getElementById('gen-idea-counter').textContent =

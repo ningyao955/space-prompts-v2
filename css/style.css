@@ -340,6 +340,32 @@ a {
   box-shadow: 0 6px 22px rgba(35, 37, 51, 0.045);
 }
 
+.home-ai-panel {
+  max-width: none;
+  margin-bottom: 30px;
+  padding: 30px 32px;
+  border-color: #dedbf5;
+  box-shadow: 0 8px 28px rgba(35, 37, 51, 0.07);
+}
+
+.home-ai-panel .ai-panel-heading h1 {
+  margin: 0 0 5px;
+  color: #232533;
+  font-size: 1.55rem;
+  line-height: 1.4;
+}
+
+.home-ai-panel .ai-panel-heading p {
+  margin-bottom: 20px;
+}
+
+.home-gen-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .ai-panel-heading h2 {
   margin: 0 0 5px;
   color: #232533;
@@ -947,6 +973,15 @@ a {
   .prompt-form {
     padding: 20px 16px;
     border-radius: 12px;
+  }
+
+  .home-ai-panel {
+    margin-bottom: 24px;
+    padding: 22px 16px;
+  }
+
+  .home-ai-panel .ai-panel-heading h1 {
+    font-size: 1.35rem;
   }
 
   .textarea-input {
